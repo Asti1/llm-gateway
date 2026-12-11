@@ -8,6 +8,9 @@ import { MockProvider } from "./providers/mock";
 import { chatRouter } from "./routes/chat";
 import { InMemoryTokenBucket } from "./ratelimit/inMemory";
 import { rateLimit } from "./middleware/rateLimit";
+import Redis from "ioredis";
+import { RedisTokenBucket } from "./ratelimit/redis";
+
 const apiKey = process.env.ANTHROPIC_API_KEY;
 const provider = apiKey ? new AnthropicProvider(apiKey) : new MockProvider();
 console.log(`Using provider: ${provider.name}`);
@@ -18,7 +21,12 @@ console.log(`Using provider: ${provider.name}`);
 
 const CAPACITY = Number(process.env.RATE_LIMIT_CAPACITY ?? 5);
 const REFILL_PER_SEC = Number(process.env.RATE_LIMIT_REFILL_PER_SEC ?? 1);
-const limiter = new InMemoryTokenBucket(CAPACITY, REFILL_PER_SEC);
+// const limiter = new InMemoryTokenBucket(CAPACITY, REFILL_PER_SEC);
+const redisUrl = process.env.REDIS_URL;
+const limiter = redisUrl
+  ? new RedisTokenBucket(new Redis(redisUrl), CAPACITY, REFILL_PER_SEC)
+  : new InMemoryTokenBucket(CAPACITY, REFILL_PER_SEC);
+console.log(`Rate limiter: ${redisUrl ? "redis" : "in-memory"}`);
 const app = express();
 app.use(express.json({ limit: "1mb" }));
 
