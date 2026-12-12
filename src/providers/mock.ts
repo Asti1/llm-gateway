@@ -1,12 +1,25 @@
 import { ChatRequest, ChatResponse } from "../types";
-import { LLMProvider } from "./provider";
+import { LLMProvider, ProviderError } from "./provider";
 
 export class MockProvider implements LLMProvider {
-  readonly name = "mock";
+  constructor(
+    public readonly name: string = "mock",
+    private readonly failureRate: number = 0,
+  ) {}
 
   async complete(req: ChatRequest): Promise<ChatResponse> {
     const started = Date.now();
     await new Promise((resolve) => setTimeout(resolve, 200));
+
+    if (Math.random() < this.failureRate) {
+      throw new ProviderError(
+        `${this.name} simulated failure`,
+        this.name,
+        503,
+        true,
+      );
+    }
+
     const last = req.messages[req.messages.length - 1].content;
     return {
       id: `mock-${Date.now()}`,
