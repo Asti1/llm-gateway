@@ -11,6 +11,7 @@ import { LLMProvider } from "./providers/provider";
 import { AnthropicProvider } from "./providers/anthropic";
 import { MockProvider } from "./providers/mock";
 import { RetryProvider } from "./providers/retry";
+import { CircuitBreakerProvider } from "./providers/breaker";
 import { FallbackProvider } from "./providers/fallback";
 import { CacheProvider } from "./providers/cache";
 
@@ -33,20 +34,35 @@ const primary = apiKey
   : new MockProvider(
       "primary-mock",
       Number(process.env.PRIMARY_FAIL_RATE ?? 0),
+      Number(process.env.PRIMARY_DOWN_MS ?? 0),
     );
 const backup = new MockProvider(
   "backup-mock",
   Number(process.env.BACKUP_FAIL_RATE ?? 0),
 );
 
-// Retry each provider, then fall back from primary to backup
+// Each provider gets retries, wrapped in a circuit breaker
 const retryOpts = { maxAttempts: 3, baseDelayMs: 200, maxDelayMs: 2000 };
+const breakerOpts = {
+  failureThreshold: Number(process.env.BREAKER_THRESHOLD ?? 5),
+  cooldownMs: Number(process.env.BREAKER_COOLDOWN_MS ?? 10000),
+};
+const primaryBreaker = new CircuitBreakerProvider(
+  new RetryProvider(primary, retryOpts),
+  breakerOpts,
+);
+const backupBreaker = new CircuitBreakerProvider(
+  new RetryProvider(backup, retryOpts),
+  breakerOpts,
+);
+
+// Fall back from primary to backup
 const fallback = new FallbackProvider([
-  { provider: new RetryProvider(primary, retryOpts) },
-  { provider: new RetryProvider(backup, retryOpts), model: "backup-model" },
+  { provider: primaryBreaker },
+  { provider: backupBreaker, model: "backup-model" },
 ]);
 
-// Cache sits outermost so a hit skips retries and fallback entirely
+// Cache sits outermost so a hit skips retries, breakers and fallback entirely
 const cache = redis
   ? new CacheProvider(fallback, redis, {
       ttlSeconds: Number(process.env.CACHE_TTL_SECONDS ?? 3600),
@@ -74,7 +90,11 @@ app.get("/health", (_req, res) => {
 });
 
 app.get("/stats", auth, async (_req, res) => {
-  res.json(cache ? await cache.stats() : { cache: "off" });
+  const cacheStats = cache ? await cache.stats() : { cache: "off" };
+  res.json({
+    ...cacheStats,
+    breakers: [primaryBreaker.status, backupBreaker.status],
+  });
 });
 
 app.get("/usage", auth, async (_req, res) => {

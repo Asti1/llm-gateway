@@ -2,18 +2,22 @@ import { ChatRequest, ChatResponse } from "../types";
 import { LLMProvider, ProviderError } from "./provider";
 
 export class MockProvider implements LLMProvider {
+  private readonly startedAt = Date.now();
+
   constructor(
     public readonly name: string = "mock",
     private readonly failureRate: number = 0,
+    private readonly downForMs: number = 0,
   ) {}
 
   async complete(req: ChatRequest): Promise<ChatResponse> {
     const started = Date.now();
-    // await new Promise((resolve) => setTimeout(resolve, 200));
     await new Promise((resolve) =>
       setTimeout(resolve, Number(process.env.MOCK_LATENCY_MS ?? 200)),
     );
-    if (Math.random() < this.failureRate) {
+
+    const inOutage = Date.now() - this.startedAt < this.downForMs;
+    if (inOutage || Math.random() < this.failureRate) {
       throw new ProviderError(
         `${this.name} simulated failure`,
         this.name,
