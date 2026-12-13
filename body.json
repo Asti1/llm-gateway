@@ -1,4 +1,5 @@
 {
   "model": "mock",
+  "temperature": 0,
   "messages": [{ "role": "user", "content": "Say hello in five words." }]
 }

@@ -1,25 +1,31 @@
 import "dotenv/config";
 import express from "express";
+import Redis from "ioredis";
+
 import { auth } from "./middleware/auth";
+import { rateLimit } from "./middleware/rateLimit";
 import { validate } from "./middleware/validate";
 import { ChatRequestSchema } from "./types";
+
+import { LLMProvider } from "./providers/provider";
 import { AnthropicProvider } from "./providers/anthropic";
 import { MockProvider } from "./providers/mock";
-import { chatRouter } from "./routes/chat";
-import { InMemoryTokenBucket } from "./ratelimit/inMemory";
-import { rateLimit } from "./middleware/rateLimit";
-import Redis from "ioredis";
-import { RedisTokenBucket } from "./ratelimit/redis";
 import { RetryProvider } from "./providers/retry";
 import { FallbackProvider } from "./providers/fallback";
+import { CacheProvider } from "./providers/cache";
 
-// const apiKey = process.env.ANTHROPIC_API_KEY;
-// const provider = apiKey ? new AnthropicProvider(apiKey) : new MockProvider();
-// console.log(`Using provider: ${provider.name}`);
-// if (!apiKey) {
-//   console.error("Missing ANTHROPIC_API_KEY");
-//   process.exit(1);
-// }
+import { InMemoryTokenBucket } from "./ratelimit/inMemory";
+import { RedisTokenBucket } from "./ratelimit/redis";
+import { chatRouter } from "./routes/chat";
+
+const app = express();
+app.use(express.json({ limit: "1mb" }));
+
+// Shared Redis connection (used by the rate limiter and the cache)
+const redisUrl = process.env.REDIS_URL;
+const redis = redisUrl ? new Redis(redisUrl) : undefined;
+
+// Providers: real Anthropic if a key exists, otherwise mocks
 const apiKey = process.env.ANTHROPIC_API_KEY;
 const primary = apiKey
   ? new AnthropicProvider(apiKey)
@@ -32,26 +38,39 @@ const backup = new MockProvider(
   Number(process.env.BACKUP_FAIL_RATE ?? 0),
 );
 
+// Retry each provider, then fall back from primary to backup
 const retryOpts = { maxAttempts: 3, baseDelayMs: 200, maxDelayMs: 2000 };
-const provider = new FallbackProvider([
+const fallback = new FallbackProvider([
   { provider: new RetryProvider(primary, retryOpts) },
   { provider: new RetryProvider(backup, retryOpts), model: "backup-model" },
 ]);
-console.log(`Providers: ${primary.name} -> ${backup.name}`);
 
+// Cache sits outermost so a hit skips retries and fallback entirely
+const cache = redis
+  ? new CacheProvider(fallback, redis, {
+      ttlSeconds: Number(process.env.CACHE_TTL_SECONDS ?? 3600),
+      maxTemperature: Number(process.env.CACHE_MAX_TEMPERATURE ?? 0),
+    })
+  : undefined;
+const provider: LLMProvider = cache ?? fallback;
+console.log(
+  `Providers: ${primary.name} -> ${backup.name}, cache: ${cache ? "on" : "off"}`,
+);
+
+// Rate limiter: Redis if available, otherwise in-memory
 const CAPACITY = Number(process.env.RATE_LIMIT_CAPACITY ?? 5);
 const REFILL_PER_SEC = Number(process.env.RATE_LIMIT_REFILL_PER_SEC ?? 1);
-// const limiter = new InMemoryTokenBucket(CAPACITY, REFILL_PER_SEC);
-const redisUrl = process.env.REDIS_URL;
-const limiter = redisUrl
-  ? new RedisTokenBucket(new Redis(redisUrl), CAPACITY, REFILL_PER_SEC)
+const limiter = redis
+  ? new RedisTokenBucket(redis, CAPACITY, REFILL_PER_SEC)
   : new InMemoryTokenBucket(CAPACITY, REFILL_PER_SEC);
-console.log(`Rate limiter: ${redisUrl ? "redis" : "in-memory"}`);
-const app = express();
-app.use(express.json({ limit: "1mb" }));
+console.log(`Rate limiter: ${redis ? "redis" : "in-memory"}`);
 
 app.get("/health", (_req, res) => {
   res.json({ status: "ok" });
+});
+
+app.get("/stats", auth, async (_req, res) => {
+  res.json(cache ? await cache.stats() : { cache: "off" });
 });
 
 app.use(

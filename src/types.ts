@@ -24,4 +24,5 @@ export interface ChatResponse {
   content: string;
   usage: { inputTokens: number; outputTokens: number };
   latencyMs: number;
+  cached?: boolean;
 }
