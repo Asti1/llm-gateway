@@ -9,8 +9,10 @@ export class MockProvider implements LLMProvider {
 
   async complete(req: ChatRequest): Promise<ChatResponse> {
     const started = Date.now();
-    await new Promise((resolve) => setTimeout(resolve, 200));
-
+    // await new Promise((resolve) => setTimeout(resolve, 200));
+    await new Promise((resolve) =>
+      setTimeout(resolve, Number(process.env.MOCK_LATENCY_MS ?? 200)),
+    );
     if (Math.random() < this.failureRate) {
       throw new ProviderError(
         `${this.name} simulated failure`,
