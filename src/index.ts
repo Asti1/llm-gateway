@@ -16,12 +16,13 @@ import { CacheProvider } from "./providers/cache";
 
 import { InMemoryTokenBucket } from "./ratelimit/inMemory";
 import { RedisTokenBucket } from "./ratelimit/redis";
+import { UsageTracker } from "./usage";
 import { chatRouter } from "./routes/chat";
 
 const app = express();
 app.use(express.json({ limit: "1mb" }));
 
-// Shared Redis connection (used by the rate limiter and the cache)
+// Shared Redis connection (rate limiter, cache and usage tracking)
 const redisUrl = process.env.REDIS_URL;
 const redis = redisUrl ? new Redis(redisUrl) : undefined;
 
@@ -57,6 +58,9 @@ console.log(
   `Providers: ${primary.name} -> ${backup.name}, cache: ${cache ? "on" : "off"}`,
 );
 
+// Usage and cost tracking
+const usage = redis ? new UsageTracker(redis) : undefined;
+
 // Rate limiter: Redis if available, otherwise in-memory
 const CAPACITY = Number(process.env.RATE_LIMIT_CAPACITY ?? 5);
 const REFILL_PER_SEC = Number(process.env.RATE_LIMIT_REFILL_PER_SEC ?? 1);
@@ -73,12 +77,20 @@ app.get("/stats", auth, async (_req, res) => {
   res.json(cache ? await cache.stats() : { cache: "off" });
 });
 
+app.get("/usage", auth, async (_req, res) => {
+  if (!usage) {
+    res.json({ usage: "off" });
+    return;
+  }
+  res.json(await usage.get(res.locals.clientKey as string));
+});
+
 app.use(
   "/v1/chat",
   auth,
   rateLimit(limiter, CAPACITY),
   validate(ChatRequestSchema),
-  chatRouter(provider),
+  chatRouter(provider, usage),
 );
 
 const port = Number(process.env.PORT ?? 3000);
