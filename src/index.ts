@@ -85,6 +85,15 @@ const limiter = redis
   : new InMemoryTokenBucket(CAPACITY, REFILL_PER_SEC);
 console.log(`Rate limiter: ${redis ? "redis" : "in-memory"}`);
 
+app.get("/", (_req, res) => {
+  res.json({
+    name: "llm-gateway",
+    description:
+      "LLM gateway with rate limiting, caching, retries, circuit breaking and failover. Running on a simulated provider.",
+    repo: "https://github.com/Asti1/llm-gateway",
+    endpoints: ["POST /v1/chat", "GET /usage", "GET /stats", "GET /health"],
+  });
+});
 app.get("/health", (_req, res) => {
   res.json({ status: "ok" });
 });
