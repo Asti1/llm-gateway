@@ -2,6 +2,24 @@
 
 A small HTTP gateway that sits between applications and LLM providers. Applications call one endpoint with one request format; the gateway handles authentication, rate limiting, caching, retries, provider failover and cost tracking.
 
+## Live demo
+
+**https://llm-gateway-459g.onrender.com** (health check: `/health`)
+
+The demo runs on a **simulated provider**, so no real model is called and nothing costs money. Rate limiting, caching, retries, circuit breaking, failover and usage tracking are all real and run against a hosted Redis.
+
+Request has an API key provided. Run it locally (see Quickstart).
+
+```bash
+curl -X POST https://llm-gateway-459g.onrender.com/v1/chat \
+  -H "content-type: application/json" -H "x-api-key: 4391672e84d5df3e746af9e8789d03ff" \
+  -d '{"model":"claude-sonnet-5-5","temperature":0,"messages":[{"role":"user","content":"Say hello"}]}'
+```
+
+Send the same request twice: the second response has `"cached": true` and returns in a few milliseconds. `GET /usage` shows tokens, spend and savings for your key, and `GET /stats` shows the cache hit rate and circuit breaker states.
+
+The service is on a free tier and sleeps when idle, so the first request after a quiet period can take 30 seconds or more.
+
 ## Architecture
 
 ```
